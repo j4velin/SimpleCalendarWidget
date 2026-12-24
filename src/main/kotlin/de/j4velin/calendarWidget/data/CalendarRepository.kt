@@ -2,6 +2,7 @@ package de.j4velin.calendarWidget.data
 
 import android.Manifest
 import android.content.ContentUris
+import android.content.ContentValues
 import android.content.Context
 import android.content.pm.PackageManager
 import android.provider.CalendarContract
@@ -16,6 +17,9 @@ internal data class CalendarInfo(
     val color: Int,
     /** whether the user has chosen to show this calendar in the calendar app */
     val visible: Boolean,
+    /** whether the calendar provider syncs events of this calendar, false for e.g. shared
+     * calendars which the calendar app only shows in its own UI */
+    val syncable: Boolean,
 )
 
 /** Read access to the system calendar provider */
@@ -25,6 +29,34 @@ internal class CalendarRepository(private val context: Context) {
         context, Manifest.permission.READ_CALENDAR
     ) == PackageManager.PERMISSION_GRANTED
 
+    fun hasWritePermission(): Boolean = ContextCompat.checkSelfPermission(
+        context, Manifest.permission.WRITE_CALENDAR
+    ) == PackageManager.PERMISSION_GRANTED
+
+    /**
+     * Marks the given calendar as syncable in the calendar provider, so that its events get
+     * downloaded and become visible to all apps. Shared calendars which the calendar app only
+     * shows in its own UI are not synced by default and need this to be enabled.
+     * Only ever enables, never disables.
+     * @return whether the calendar was marked as syncable
+     */
+    fun enableSync(calendarId: Long): Boolean {
+        if (!hasWritePermission()) return false
+        val values = ContentValues().apply {
+            put(CalendarContract.Calendars.VISIBLE, 1)
+            put(CalendarContract.Calendars.SYNC_EVENTS, 1)
+        }
+        return try {
+            context.contentResolver.update(
+                ContentUris.withAppendedId(CalendarContract.Calendars.CONTENT_URI, calendarId),
+                values, null, null
+            ) > 0
+        } catch (e: SecurityException) {
+            log(e)
+            false
+        }
+    }
+
     fun calendars(): List<CalendarInfo> {
         if (!hasPermission()) return emptyList()
         val projection = arrayOf(
@@ -33,6 +65,7 @@ internal class CalendarRepository(private val context: Context) {
             CalendarContract.Calendars.ACCOUNT_NAME,
             CalendarContract.Calendars.CALENDAR_COLOR,
             CalendarContract.Calendars.VISIBLE,
+            CalendarContract.Calendars.SYNC_EVENTS,
         )
         return context.contentResolver.query(
             CalendarContract.Calendars.CONTENT_URI, projection, null, null, null
@@ -46,6 +79,7 @@ internal class CalendarRepository(private val context: Context) {
                             account = cursor.getString(2).orEmpty(),
                             color = cursor.getInt(3),
                             visible = cursor.getInt(4) == 1,
+                            syncable = cursor.getInt(5) == 1,
                         )
                     )
                 }

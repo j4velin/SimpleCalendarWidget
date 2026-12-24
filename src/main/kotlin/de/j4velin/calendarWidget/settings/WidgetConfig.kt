@@ -65,6 +65,7 @@ internal fun AgendaConfigScreen(
     onCancel: () -> Unit = {},
 ) {
     val requestPermission = rememberCalendarPermissionRequest(viewModel)
+    rememberCalendarSyncEnableRequest(viewModel)
     ConfigScaffold(
         viewModel, requirePermission = true, requestPermission, onDone, onCancel
     ) { padding ->
@@ -109,7 +110,7 @@ private fun EventsPage(
 ) = SettingsPage {
     SectionTitle(stringResource(R.string.calendars))
     CalendarSelection(viewModel.calendars, settings.calendarIds) {
-        update { copy(calendarIds = it) }
+        viewModel.setCalendars(it, it - settings.calendarIds)
     }
     SectionTitle(stringResource(R.string.lookahead))
     Row(

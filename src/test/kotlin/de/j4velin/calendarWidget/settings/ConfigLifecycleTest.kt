@@ -5,6 +5,7 @@ import android.app.Activity
 import android.app.Application
 import android.appwidget.AppWidgetManager
 import android.content.ContentProvider
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Intent
 import android.database.Cursor
@@ -32,16 +33,17 @@ import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
-/** Serves two visible and one hidden calendar */
+/** Serves two visible, one hidden and one not synced calendar */
 class FakeCalendarProvider : ContentProvider() {
     override fun onCreate() = true
     override fun query(
         uri: Uri, projection: Array<out String>?, selection: String?,
         selectionArgs: Array<out String>?, sortOrder: String?,
     ): Cursor = MatrixCursor(projection).apply {
-        addRow(arrayOf<Any>(1L, "Work", "me@example.com", 0xFF2196F3.toInt(), 1))
-        addRow(arrayOf<Any>(2L, "Holidays", "me@example.com", 0xFF4CAF50.toInt(), 0))
-        addRow(arrayOf<Any>(3L, "Private", "me@example.com", 0xFFFF9800.toInt(), 1))
+        addRow(arrayOf<Any>(1L, "Work", "me@example.com", 0xFF2196F3.toInt(), 1, 1))
+        addRow(arrayOf<Any>(2L, "Holidays", "me@example.com", 0xFF4CAF50.toInt(), 0, 1))
+        addRow(arrayOf<Any>(3L, "Private", "me@example.com", 0xFFFF9800.toInt(), 1, 1))
+        addRow(arrayOf<Any>(4L, "Shared", "other@example.com", 0xFF9C27B0.toInt(), 0, 0))
     }
 
     override fun getType(uri: Uri): String? = null
@@ -49,7 +51,15 @@ class FakeCalendarProvider : ContentProvider() {
     override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?) = 0
     override fun update(
         uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?,
-    ) = 0
+    ): Int {
+        updated.add(ContentUris.parseId(uri))
+        return 1
+    }
+
+    companion object {
+        /** calendar ids the app wrote to */
+        val updated = mutableListOf<Long>()
+    }
 }
 
 @RunWith(AndroidJUnit4::class)
@@ -63,6 +73,7 @@ class ConfigLifecycleTest {
 
     @Before
     fun setUp() {
+        FakeCalendarProvider.updated.clear()
         shadowOf(app).grantPermissions(Manifest.permission.READ_CALENDAR)
         Robolectric.buildContentProvider(FakeCalendarProvider::class.java).create("com.android.calendar")
     }
@@ -141,5 +152,36 @@ class ConfigLifecycleTest {
         compose.onNodeWithText(string(R.string.discard)).performClick()
         assertEquals(Activity.RESULT_CANCELED, scenario.result.resultCode)
         assertEquals(setOf(1L), AgendaSettings.load(app, 16).calendarIds)
+    }
+
+    /** checking a calendar which the provider does not sync marks it as syncable,
+     * using the write permission which is granted here */
+    @Test
+    fun checkingANotSyncedCalendarEnablesSyncWithWritePermission() {
+        shadowOf(app).grantPermissions(Manifest.permission.WRITE_CALENDAR)
+        val scenario = placeWidget(17)
+        compose.onNodeWithText("Shared (other@example.com)").performClick()
+        compose.onNodeWithContentDescription(app.getString(R.string.done)).performClick()
+        assertEquals(Activity.RESULT_OK, scenario.result.resultCode)
+        assertEquals(setOf(1L, 3L, 4L), AgendaSettings.load(app, 17).calendarIds)
+        var waited = 0
+        while (FakeCalendarProvider.updated.isEmpty() && waited < 5000) {
+            Thread.sleep(20)
+            waited += 20
+        }
+        assertEquals(listOf(4L), FakeCalendarProvider.updated)
+    }
+
+    /** without write permission nothing is written to the provider, the permission is requested */
+    @Test
+    fun checkingANotSyncedCalendarDoesNotWriteWithoutWritePermission() {
+        val scenario = placeWidget(18)
+        compose.onNodeWithText("Shared (other@example.com)").performClick()
+        compose.onNodeWithContentDescription(app.getString(R.string.done)).performClick()
+        assertEquals(Activity.RESULT_OK, scenario.result.resultCode)
+        assertEquals(setOf(1L, 3L, 4L), AgendaSettings.load(app, 18).calendarIds)
+        // give any async sync attempt a chance to run, then assert nothing was written
+        Thread.sleep(200)
+        assertEquals(emptyList<Long>(), FakeCalendarProvider.updated)
     }
 }
