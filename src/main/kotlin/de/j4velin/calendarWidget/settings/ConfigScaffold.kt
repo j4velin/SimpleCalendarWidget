@@ -73,6 +73,22 @@ internal fun rememberCalendarPermissionRequest(viewModel: ConfigViewModel<*>): (
     return remember(launcher) { { launcher.launch(Manifest.permission.READ_CALENDAR) } }
 }
 
+/**
+ * Requests the calendar write permission lazily, only when the user has checked calendars
+ * which the calendar provider does not sync, to mark them as syncable.
+ */
+@Composable
+internal fun rememberCalendarSyncEnableRequest(viewModel: ConfigViewModel<*>) {
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        viewModel.onWritePermissionResult(it)
+    }
+    LaunchedEffect(viewModel.pendingSyncCalendars) {
+        if (viewModel.pendingSyncCalendars.isEmpty()) return@LaunchedEffect
+        if (viewModel.hasWritePermission) viewModel.syncPendingCalendars()
+        else launcher.launch(Manifest.permission.WRITE_CALENDAR)
+    }
+}
+
 /** Explains why the calendar permission is needed and lets the user grant it */
 @Composable
 internal fun PermissionRequired(onRequest: () -> Unit, modifier: Modifier = Modifier) {

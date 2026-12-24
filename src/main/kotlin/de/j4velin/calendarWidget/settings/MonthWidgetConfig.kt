@@ -67,6 +67,7 @@ internal fun MonthConfigScreen(
 ) {
     // the calendar permission is only needed for the event indicators
     val requestPermission = rememberCalendarPermissionRequest(viewModel)
+    rememberCalendarSyncEnableRequest(viewModel)
     ConfigScaffold(
         viewModel, requirePermission = false, requestPermission, onDone, onCancel
     ) { padding ->
@@ -119,7 +120,7 @@ internal fun MonthConfigScreen(
                     Description(stringResource(R.string.indicators_description))
                     if (viewModel.hasPermission) {
                         CalendarSelection(viewModel.calendars, settings.calendarIds) {
-                            update { copy(calendarIds = it) }
+                            viewModel.setCalendars(it, it - settings.calendarIds)
                         }
                     } else {
                         PermissionRequired(requestPermission, Modifier.fillMaxWidth())

@@ -58,6 +58,13 @@ internal class ConfigViewModel<S>(
     var hasPermission by mutableStateOf(repository.hasPermission())
         private set
 
+    val hasWritePermission: Boolean
+        get() = repository.hasWritePermission()
+
+    /** checked calendars which are not synced by the provider yet and need to be enabled */
+    var pendingSyncCalendars by mutableStateOf<Set<Long>>(emptySet())
+        private set
+
     /** changes whenever the settings are replaced, e.g. by restoring a backup */
     var version by mutableIntStateOf(0)
         private set
@@ -73,6 +80,32 @@ internal class ConfigViewModel<S>(
     fun onPermissionResult(granted: Boolean) {
         hasPermission = granted
         if (granted) loadCalendars()
+    }
+
+    fun onWritePermissionResult(granted: Boolean) {
+        if (granted) syncPendingCalendars() else pendingSyncCalendars = emptySet()
+    }
+
+    /** Applies the calendar selection; newly checked calendars which the provider does not
+     * sync (e.g. shared calendars) are marked for sync enabling, which is never undone */
+    fun setCalendars(ids: Set<Long>, newlyChecked: Set<Long>) {
+        settings = settings.withCalendars(ids)
+        pendingSyncCalendars = newlyChecked.filter { id ->
+            calendars?.firstOrNull { it.id == id }?.syncable == false
+        }.toSet()
+    }
+
+    /** enables syncing of [pendingSyncCalendars] in the calendar provider, requires write access */
+    fun syncPendingCalendars() {
+        val ids = pendingSyncCalendars
+        pendingSyncCalendars = emptySet()
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                if (ids.any { !repository.enableSync(it) }) null else repository.calendars()
+            }
+            if (loaded != null) calendars = loaded
+        }
     }
 
     private fun loadCalendars() {
